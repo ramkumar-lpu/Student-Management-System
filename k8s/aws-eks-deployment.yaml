@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: student-management
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: student-management-db-secret
+  namespace: student-management
+type: Opaque
+stringData:
+  SPRING_DATASOURCE_USERNAME: root
+  SPRING_DATASOURCE_PASSWORD: change-me
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: student-management-config
+  namespace: student-management
+data:
+  SPRING_DATASOURCE_URL: jdbc:mysql://<rds-endpoint>:3306/lpu_student_db
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: org.hibernate.dialect.MySQL8Dialect
+  SPRING_JPA_SHOW_SQL: "false"
+  SERVER_PORT: "8080"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: student-management-web
+  namespace: student-management
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: student-management-web
+  template:
+    metadata:
+      labels:
+        app: student-management-web
+    spec:
+      containers:
+        - name: student-management-web
+          image: <aws-account-id>.dkr.ecr.<region>.amazonaws.com/student-management-web:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: student-management-config
+            - secretRef:
+                name: student-management-db-secret
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 40
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: student-management-web-service
+  namespace: student-management
+spec:
+  selector:
+    app: student-management-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: student-management-web-ingress
+  namespace: student-management
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: student-management-web-service
+                port:
+                  number: 80
